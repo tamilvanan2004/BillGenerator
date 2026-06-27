@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ApexBill - Modern Invoice & Bill Generator</title>
+  <!-- Google Fonts - Outfit & Inter -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <!-- FontAwesome for icons -->
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+  <link rel="stylesheet" href="styles.css">
+  <!-- Chart.js CDN for data visualization -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head>
+<body class="dark-theme">
+  <!-- Dynamic Notifications System -->
+  <div id="toast-container" class="toast-container"></div>
+
+  <!-- Loading Overlay -->
+  <div id="global-loader" class="global-loader hidden">
+    <div class="loader-spinner"></div>
+    <p>Processing request...</p>
+  </div>
+
+  <div class="app-layout">
+    <!-- Header / Navigation Bar -->
+    <header class="app-header hidden" id="app-header">
+      <div class="header-container">
+        <a href="#/dashboard" class="logo">
+          <div class="logo-icon"><i class="fa-solid fa-file-invoice-dollar"></i></div>
+          <span>Apex<span>Bill</span></span>
+        </a>
+        <nav class="main-nav">
+          <a href="#/dashboard" class="nav-link" id="nav-dashboard">
+            <i class="fa-solid fa-chart-line"></i> Dashboard
+          </a>
+          <a href="#/new-bill" class="nav-link" id="nav-new-bill">
+            <i class="fa-solid fa-plus"></i> Create Bill
+          </a>
+          <a href="#/company-setup" class="nav-link" id="nav-company">
+            <i class="fa-solid fa-building"></i> Company Setup
+          </a>
+        </nav>
+        <div class="user-menu">
+          <span class="user-name" id="header-user-name">User</span>
+          <button id="logout-btn" class="btn btn-outline btn-sm">
+            <i class="fa-solid fa-right-from-bracket"></i> Logout
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Content Area -->
+    <main class="app-content" id="app-root">
+      <!-- Pages will be rendered here -->
+    </main>
+  </div>
+
+  <!-- Script entries -->
+  <script src="app.js" type="module"></script>
+</body>
+</html>
