@@ -15,21 +15,22 @@ router.post('/register', async (req, res) => {
     return res.status(400).json({ error: 'All fields are required' });
   }
 
+  const normalizedEmail = email.toLowerCase().trim();
+
   try {
+    const existing = await db.getUserByEmail(normalizedEmail);
+    if (existing) {
+      return res.status(400).json({ error: 'Email already exists' });
+    }
+
     const salt = bcrypt.genSaltSync(10);
     const passwordHash = bcrypt.hashSync(password, salt);
 
-    const result = await db.run(
-      'INSERT INTO users (name, email, password_hash) VALUES (?, ?, ?)',
-      [name, email.toLowerCase().trim(), passwordHash]
-    );
+    const user = await db.createUser({ name, email: normalizedEmail, password_hash: passwordHash });
 
-    const token = jwt.sign({ id: result.lastInsertRowid, name, email }, JWT_SECRET, { expiresIn: '24h' });
-    res.status(201).json({ token, user: { id: result.lastInsertRowid, name, email } });
+    const token = jwt.sign({ id: user.id, name: user.name, email: user.email }, JWT_SECRET, { expiresIn: '24h' });
+    res.status(201).json({ token, user: { id: user.id, name: user.name, email: user.email } });
   } catch (err) {
-    if (err.code === 'ER_DUP_ENTRY' || (err.message && err.message.includes('UNIQUE constraint failed'))) {
-      return res.status(400).json({ error: 'Email already exists' });
-    }
     console.error(err);
     res.status(500).json({ error: 'Internal server error' });
   }
@@ -44,7 +45,7 @@ router.post('/login', async (req, res) => {
   }
 
   try {
-    const user = await db.get('SELECT * FROM users WHERE email = ?', [email.toLowerCase().trim()]);
+    const user = await db.getUserByEmail(email.toLowerCase().trim());
     if (!user) {
       return res.status(400).json({ error: 'Invalid email or password' });
     }
@@ -65,11 +66,11 @@ router.post('/login', async (req, res) => {
 // GET /api/auth/me
 router.get('/me', auth, async (req, res) => {
   try {
-    const user = await db.get('SELECT id, name, email, created_at FROM users WHERE id = ?', [req.user.id]);
+    const user = await db.getUserById(req.user.id);
     if (!user) {
       return res.status(404).json({ error: 'User not found' });
     }
-    res.json(user);
+    res.json({ id: user.id, name: user.name, email: user.email, created_at: user.created_at });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: 'Internal server error' });

@@ -6,7 +6,7 @@ const auth = require('../middleware/auth');
 // GET /api/company - Get the user's company profile
 router.get('/', auth, async (req, res) => {
   try {
-    const company = await db.get('SELECT * FROM companies WHERE user_id = ?', [req.user.id]);
+    const company = await db.getCompanyByUserId(req.user.id);
     if (!company) {
       return res.status(404).json({ error: 'Company not registered yet' });
     }
@@ -41,7 +41,6 @@ router.post('/', auth, async (req, res) => {
   // Sanitize inputs: empty strings become null
   const sanitize = (val) => (val !== undefined && val !== null && val !== '' ? val : null);
 
-  const logoValue = sanitize(logo_base64);
   const params = {
     name,
     address: sanitize(address),
@@ -53,43 +52,23 @@ router.post('/', auth, async (req, res) => {
     email: sanitize(email),
     gst_number: sanitize(gst_number),
     pan_number: sanitize(pan_number),
-    logo_base64: logoValue,
+    logo_base64: sanitize(logo_base64),
     currency: sanitize(currency) || 'INR'
   };
 
   try {
     // Ensure user actually exists before proceeding (guards against stale session)
-    const userCheck = await db.get('SELECT id FROM users WHERE id = ?', [req.user.id]);
+    const userCheck = await db.getUserById(req.user.id);
     if (!userCheck) {
       return res.status(401).json({ error: 'User not found. Please log in again.' });
     }
 
-    const existing = await db.get('SELECT id FROM companies WHERE user_id = ?', [req.user.id]);
+    const { created } = await db.upsertCompany(req.user.id, params);
 
-    if (existing) {
-      await db.run(
-        `UPDATE companies
-         SET name = ?, address = ?, city = ?, state = ?, zip = ?, country = ?,
-             phone = ?, email = ?, gst_number = ?, pan_number = ?, logo_base64 = ?, currency = ?
-         WHERE user_id = ?`,
-        [
-          params.name, params.address, params.city, params.state, params.zip,
-          params.country, params.phone, params.email, params.gst_number,
-          params.pan_number, params.logo_base64, params.currency, req.user.id
-        ]
-      );
-      res.json({ message: 'Company updated successfully' });
-    } else {
-      await db.run(
-        `INSERT INTO companies (user_id, name, address, city, state, zip, country, phone, email, gst_number, pan_number, logo_base64, currency)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-        [
-          req.user.id, params.name, params.address, params.city, params.state,
-          params.zip, params.country, params.phone, params.email,
-          params.gst_number, params.pan_number, params.logo_base64, params.currency
-        ]
-      );
+    if (created) {
       res.status(201).json({ message: 'Company registered successfully' });
+    } else {
+      res.json({ message: 'Company updated successfully' });
     }
   } catch (err) {
     console.error(err);

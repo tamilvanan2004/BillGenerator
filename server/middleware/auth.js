@@ -14,9 +14,9 @@ module.exports = async (req, res, next) => {
 
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET || 'BillGenerator_SuperSecret_JWT_Key_2024!');
-    
-    // Verify user exists in MySQL to handle database reset/migration scenarios gracefully
-    const user = await db.get('SELECT id FROM users WHERE id = ?', [decoded.id]);
+
+    // Verify user exists in db.json to handle data reset scenarios gracefully
+    const user = await db.getUserById(decoded.id);
     if (!user) {
       return res.status(401).json({ error: 'Session expired or invalid. Please login/register again.' });
     }

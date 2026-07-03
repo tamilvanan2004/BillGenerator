@@ -1,148 +1,245 @@
-const mysql = require('mysql2/promise');
-require('dotenv').config();
+const fs = require('fs');
+const path = require('path');
 
-const pool = mysql.createPool({
-  host: process.env.DB_HOST || 'localhost',
-  user: process.env.DB_USER || 'root',
-  password: process.env.DB_PASSWORD || '',
-  database: process.env.DB_NAME || 'bill_generator',
-  port: parseInt(process.env.DB_PORT) || 3306,
-  waitForConnections: true,
-  connectionLimit: 10,
-  queueLimit: 0
-});
+const DB_PATH = path.join(__dirname, 'db.json');
 
+// --- Low level file access -------------------------------------------------
+
+// Simple write queue so concurrent requests don't clobber each other while
+// reading/modifying/writing the JSON file.
+let writeQueue = Promise.resolve();
+
+function readRaw() {
+  if (!fs.existsSync(DB_PATH)) {
+    const empty = { users: [], companies: [], bills: [], bill_items: [] };
+    fs.writeFileSync(DB_PATH, JSON.stringify(empty, null, 2));
+    return empty;
+  }
+  const raw = fs.readFileSync(DB_PATH, 'utf8');
+  const data = raw.trim() ? JSON.parse(raw) : {};
+  data.users = data.users || [];
+  data.companies = data.companies || [];
+  data.bills = data.bills || [];
+  data.bill_items = data.bill_items || [];
+  return data;
+}
+
+function writeRaw(data) {
+  fs.writeFileSync(DB_PATH, JSON.stringify(data, null, 2));
+}
+
+// Runs `mutator(data)` exclusively with respect to other calls made through
+// this helper, then persists whatever `data` looks like afterwards.
+// `mutator` may return a value, which becomes the resolved value of the
+// returned promise.
+function withDB(mutator) {
+  const result = writeQueue.then(() => {
+    const data = readRaw();
+    const returnValue = mutator(data);
+    writeRaw(data);
+    return returnValue;
+  });
+  // Keep the queue alive even if this particular call throws, so subsequent
+  // calls still run.
+  writeQueue = result.catch(() => {});
+  return result;
+}
+
+function nextId(rows) {
+  return rows.reduce((max, row) => Math.max(max, row.id || 0), 0) + 1;
+}
+
+// --- Initialization --------------------------------------------------------
+
+// Ensures db.json exists and has the expected shape. Kept async to match
+// the previous MySQL-based initDb() signature so server.js doesn't need to
+// change how it's called.
 async function initDb() {
-  let connection;
-  try {
-    // 1. Establish connection to create database if it doesn't exist
-    connection = await mysql.createConnection({
-      host: process.env.DB_HOST || 'localhost',
-      user: process.env.DB_USER || 'root',
-      password: process.env.DB_PASSWORD || '',
-      port: parseInt(process.env.DB_PORT) || 3306
-    });
+  return withDB(() => true);
+}
 
-    const dbName = process.env.DB_NAME || 'bill_generator';
-    await connection.query(`CREATE DATABASE IF NOT EXISTS \`${dbName}\``);
-    console.log(`✅ Database '${dbName}' verified/created`);
-  } catch (error) {
-    console.error('❌ Error creating database:', error.message);
-  } finally {
-    if (connection) await connection.end();
-  }
+// --- Users -------------------------------------------------------------
 
-  try {
-    // 2. Initialize tables
-    // users
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS users (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        name VARCHAR(255) NOT NULL,
-        email VARCHAR(255) UNIQUE NOT NULL,
-        password_hash VARCHAR(255) NOT NULL,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-    `);
+function getUserById(id) {
+  return withDB((data) => {
+    const user = data.users.find((u) => u.id === Number(id));
+    return user ? { ...user } : null;
+  });
+}
 
-    // companies
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS companies (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        user_id INT NOT NULL,
-        name VARCHAR(255) NOT NULL,
-        address TEXT,
-        city VARCHAR(255),
-        state VARCHAR(255),
-        zip VARCHAR(50),
-        country VARCHAR(100) DEFAULT 'India',
-        phone VARCHAR(50),
-        email VARCHAR(255),
-        gst_number VARCHAR(100),
-        pan_number VARCHAR(100),
-        logo_base64 LONGTEXT,
-        currency VARCHAR(20) DEFAULT 'INR',
-        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-    `);
+function getUserByEmail(email) {
+  return withDB((data) => {
+    const user = data.users.find((u) => u.email === email);
+    return user ? { ...user } : null;
+  });
+}
 
-    // bills
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS bills (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        user_id INT NOT NULL,
-        company_id INT NULL,
-        bill_number VARCHAR(100) NOT NULL,
-        bill_date DATE NOT NULL,
-        due_date DATE NULL,
-        customer_name VARCHAR(255) NOT NULL,
-        customer_address TEXT,
-        customer_email VARCHAR(255),
-        customer_phone VARCHAR(50),
-        customer_gst VARCHAR(100) NULL,
-        subtotal DOUBLE DEFAULT 0,
-        advance DOUBLE DEFAULT 0,
-        tax_rate DOUBLE DEFAULT 0,
-        tax_amount DOUBLE DEFAULT 0,
-        discount DOUBLE DEFAULT 0,
-        total DOUBLE DEFAULT 0,
-        status VARCHAR(50) DEFAULT 'unpaid',
-        notes TEXT,
-        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-    `);
+function createUser({ name, email, password_hash }) {
+  return withDB((data) => {
+    const id = nextId(data.users);
+    const user = {
+      id,
+      name,
+      email,
+      password_hash,
+      created_at: new Date().toISOString()
+    };
+    data.users.push(user);
+    return { ...user };
+  });
+}
 
-    // bill_items
-    await pool.query(`
-      CREATE TABLE IF NOT EXISTS bill_items (
-        id INT AUTO_INCREMENT PRIMARY KEY,
-        bill_id INT NOT NULL,
-        description TEXT,
-        quantity DOUBLE DEFAULT 0,
-        unit_price DOUBLE DEFAULT 0,
-        amount DOUBLE DEFAULT 0,
-        FOREIGN KEY (bill_id) REFERENCES bills(id) ON DELETE CASCADE
-      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-    `);
+// --- Companies -----------------------------------------------------------
 
-    console.log('✅ MySQL Database Schema initialized successfully');
-  } catch (error) {
-    console.error('❌ Error initializing schema:', error.message);
-  }
+function getCompanyByUserId(user_id) {
+  return withDB((data) => {
+    const company = data.companies.find((c) => c.user_id === Number(user_id));
+    return company ? { ...company } : null;
+  });
+}
+
+function upsertCompany(user_id, params) {
+  return withDB((data) => {
+    const existing = data.companies.find((c) => c.user_id === Number(user_id));
+    if (existing) {
+      Object.assign(existing, params, { updated_at: new Date().toISOString() });
+      return { created: false, company: { ...existing } };
+    }
+    const id = nextId(data.companies);
+    const company = {
+      id,
+      user_id: Number(user_id),
+      ...params,
+      updated_at: new Date().toISOString()
+    };
+    data.companies.push(company);
+    return { created: true, company: { ...company } };
+  });
+}
+
+// --- Bills ---------------------------------------------------------------
+
+function getBillsByUser(user_id) {
+  return withDB((data) => {
+    const companiesById = new Map(data.companies.map((c) => [c.id, c]));
+    return data.bills
+      .filter((b) => b.user_id === Number(user_id))
+      .sort((a, b) => b.id - a.id)
+      .map((b) => ({
+        ...b,
+        company_name: companiesById.get(b.company_id)
+          ? companiesById.get(b.company_id).name
+          : null
+      }));
+  });
+}
+
+function getBillById(id, user_id) {
+  return withDB((data) => {
+    const bill = data.bills.find(
+      (b) => b.id === Number(id) && b.user_id === Number(user_id)
+    );
+    if (!bill) return null;
+    const items = data.bill_items.filter((i) => i.bill_id === bill.id);
+    return { ...bill, items };
+  });
+}
+
+function countBillsByUser(user_id) {
+  return withDB((data) => {
+    return data.bills.filter((b) => b.user_id === Number(user_id)).length;
+  });
+}
+
+function createBill(billData, items) {
+  return withDB((data) => {
+    const billId = nextId(data.bills);
+    const bill = {
+      id: billId,
+      ...billData,
+      created_at: new Date().toISOString()
+    };
+    data.bills.push(bill);
+
+    let nextItemId = nextId(data.bill_items);
+    for (const item of items) {
+      data.bill_items.push({
+        id: nextItemId++,
+        bill_id: billId,
+        description: item.description,
+        quantity: item.quantity,
+        unit_price: item.unit_price,
+        amount: item.amount
+      });
+    }
+
+    return billId;
+  });
+}
+
+function updateBill(id, user_id, billData, items) {
+  return withDB((data) => {
+    const bill = data.bills.find(
+      (b) => b.id === Number(id) && b.user_id === Number(user_id)
+    );
+    if (!bill) return false;
+
+    Object.assign(bill, billData);
+
+    // Replace items
+    data.bill_items = data.bill_items.filter((i) => i.bill_id !== bill.id);
+    let nextItemId = nextId(data.bill_items);
+    for (const item of items) {
+      data.bill_items.push({
+        id: nextItemId++,
+        bill_id: bill.id,
+        description: item.description,
+        quantity: item.quantity,
+        unit_price: item.unit_price,
+        amount: item.amount
+      });
+    }
+
+    return true;
+  });
+}
+
+function updateBillStatus(id, user_id, status) {
+  return withDB((data) => {
+    const bill = data.bills.find(
+      (b) => b.id === Number(id) && b.user_id === Number(user_id)
+    );
+    if (!bill) return false;
+    bill.status = status;
+    return true;
+  });
+}
+
+function deleteBill(id, user_id) {
+  return withDB((data) => {
+    const before = data.bills.length;
+    const bill = data.bills.find(
+      (b) => b.id === Number(id) && b.user_id === Number(user_id)
+    );
+    if (!bill) return false;
+    data.bills = data.bills.filter((b) => b.id !== bill.id);
+    data.bill_items = data.bill_items.filter((i) => i.bill_id !== bill.id);
+    return data.bills.length < before;
+  });
 }
 
 module.exports = {
-  pool,
   initDb,
-  async get(sql, params) {
-    const [rows] = await pool.execute(sql, params);
-    return rows[0] || null;
-  },
-  async all(sql, params) {
-    const [rows] = await pool.execute(sql, params);
-    return rows;
-  },
-  async run(sql, params) {
-    const [result] = await pool.execute(sql, params);
-    return {
-      lastInsertRowid: result.insertId,
-      changes: result.affectedRows
-    };
-  },
-  async transaction(fn) {
-    const connection = await pool.getConnection();
-    try {
-      await connection.beginTransaction();
-      const result = await fn(connection);
-      await connection.commit();
-      return result;
-    } catch (err) {
-      await connection.rollback();
-      throw err;
-    } finally {
-      connection.release();
-    }
-  }
+  getUserById,
+  getUserByEmail,
+  createUser,
+  getCompanyByUserId,
+  upsertCompany,
+  getBillsByUser,
+  getBillById,
+  countBillsByUser,
+  createBill,
+  updateBill,
+  updateBillStatus,
+  deleteBill
 };
