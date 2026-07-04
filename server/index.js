@@ -9,7 +9,7 @@ const companyRoutes = require('./routes/company');
 const billRoutes = require('./routes/bills');
 
 const app = express();
-const PORT = process.env.PORT || 5000;
+const PORT =  5001;
 
 // Middleware
 app.use(cors());
